@@ -201,6 +201,20 @@ npm publish --access public
 
 Review the package contents with `npm pack --dry-run` and never commit API keys or local configuration files.
 
+### Publishing to the MCP Registry
+
+This repository is prepared for the official MCP Registry under the name `io.github.zororaka00/mcp-kritisi`. The registry entry is described by `server.json`, and the `mcpName` field in `package.json` must match the name in that file.
+
+Publish the npm package first, then use the official `mcp-publisher` CLI installed from its releases or Homebrew (do not install it from npm):
+
+```bash
+mcp-publisher validate
+mcp-publisher login github
+mcp-publisher publish
+```
+
+The registry is currently in preview, so metadata or API behavior may change. See the official [publishing quickstart](https://modelcontextprotocol.io/registry/quickstart) for platform-specific installation commands and current requirements. Keep `package.json`, `server.json`, and the npm version aligned when releasing updates.
+
 ## Limitations
 
 - Audit output is AI-assisted and not a substitute for a professional security review. Verify findings independently.

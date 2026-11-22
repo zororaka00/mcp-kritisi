@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here.
 
+## [1.0.1] - 2026-11-22
+
+### Added
+
+- MCP Registry metadata (`mcpName` and `server.json`) with a consistency test.
+
+### Changed
+
+- Bumped the package version so the published npm artifact can include the registry ownership marker; 1.0.0 cannot be overwritten.
+
 ## [1.0.0] - 2026-11-22
 
 ### Added

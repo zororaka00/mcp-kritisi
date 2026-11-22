@@ -119,6 +119,20 @@ test('exposes a side-effect-free library entrypoint', () => {
   assert.equal(typeof library.registerKritisiTools, 'function');
 });
 
+test('keeps MCP Registry metadata consistent with the package', () => {
+  const pkg = require('../package.json');
+  const server = require('../server.json');
+  assert.equal(pkg.mcpName, server.name);
+  assert.equal(server.version, pkg.version);
+  assert.equal(server.repository.url, 'https://github.com/zororaka00/mcp-kritisi');
+  assert.ok(server.description.length <= 100);
+  const npmPackage = server.packages.find((entry) => entry.registryType === 'npm');
+  assert.ok(npmPackage);
+  assert.equal(npmPackage.identifier, pkg.name);
+  assert.equal(npmPackage.version, pkg.version);
+  assert.equal(npmPackage.transport.type, 'stdio');
+});
+
 test('exposes the kritisi tools and redacts configuration', async () => {
   const configPath = path.join(tempDir(), 'config.json');
   await withClient(baseEnv(configPath), async (client) => {
