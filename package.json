@@ -1,0 +1,63 @@
+{
+  "name": "mcp-kritisi",
+  "version": "1.0.0",
+  "description": "MCP server exposing kritisi Solidity security audit, NatSpec, and import merge tools.",
+  "main": "dist/library.js",
+  "types": "dist/library.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/library.d.ts",
+      "require": "./dist/library.js",
+      "default": "./dist/library.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "mcp-kritisi": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "lint": "eslint src",
+    "format": "prettier --write \"src/**/*.ts\" \"tests/**/*.js\"",
+    "format:check": "prettier --check \"src/**/*.ts\" \"tests/**/*.js\"",
+    "pretest": "npm run build",
+    "test": "node --test tests/mcp.test.js",
+    "start": "node dist/index.js",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run lint && npm test"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "solidity",
+    "security",
+    "audit",
+    "natspec",
+    "kritisi"
+  ],
+  "author": "Raka Widhi Antoro",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "kritisi": "^2.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/node": "^22.15.3",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.10.1",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.73.0"
+  }
+}
