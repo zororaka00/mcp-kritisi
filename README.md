@@ -40,7 +40,7 @@ npx -y mcp-kritisi --help
 ### From source
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/zororaka00/mcp-kritisi.git
 cd mcp-kritisi
 npm ci
 npm run build

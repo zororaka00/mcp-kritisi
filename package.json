@@ -21,6 +21,14 @@
     "CHANGELOG.md",
     "LICENSE"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zororaka00/mcp-kritisi.git"
+  },
+  "homepage": "https://github.com/zororaka00/mcp-kritisi#readme",
+  "bugs": {
+    "url": "https://github.com/zororaka00/mcp-kritisi/issues"
+  },
   "scripts": {
     "build": "tsc",
     "lint": "eslint src",
