@@ -1,6 +1,6 @@
 {
   "name": "mcp-kritisi",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "mcpName": "io.github.zororaka00/mcp-kritisi",
   "description": "MCP server exposing kritisi Solidity security audit, NatSpec, and import merge tools.",
   "main": "dist/library.js",
@@ -58,7 +58,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "kritisi": "^2.4.0",
+    "kritisi": "^2.5.0",
     "zod": "4.6.7"
   },
   "devDependencies": {

@@ -28,6 +28,7 @@ function tempDir() {
 
 function writeFile(directory, name, content) {
   const filePath = path.join(directory, name);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, content, 'utf8');
   return filePath;
 }
@@ -65,6 +66,48 @@ async function startMockProvider(reply) {
   };
 }
 
+async function startMockEtherscan(handler) {
+  const requests = [];
+  const server = http.createServer((request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1');
+    const params = Object.fromEntries(url.searchParams.entries());
+    requests.push(params);
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify(handler(params, requests.length)));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  return {
+    url: `http://127.0.0.1:${port}/v2/api`,
+    requests,
+    close: () =>
+      new Promise((resolve) => {
+        if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+        server.close(resolve);
+      })
+  };
+}
+
+function etherscanPayload(source, overrides = {}) {
+  return {
+    status: '1',
+    message: 'OK',
+    result: [
+      {
+        SourceCode: source,
+        ABI: '[]',
+        ContractName: 'MockToken',
+        CompilerVersion: 'v0.8.24+commit.e11b9ed9',
+        OptimizationUsed: '1',
+        EVMVersion: 'cancun',
+        Proxy: '0',
+        Implementation: '',
+        ...overrides
+      }
+    ]
+  };
+}
+
 function baseEnv(configPath) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([, value]) => typeof value === 'string'));
   return {
@@ -76,6 +119,10 @@ function baseEnv(configPath) {
     ANTHROPIC_API_KEY: '',
     CLAUDE_API_KEY: '',
     DEEPSEEK_API_KEY: '',
+    ETHERSCAN_API_KEY: '',
+    ETHERSCAN_BASE_URL: '',
+    ETHERSCAN_TIMEOUT_MS: '',
+    KRITISI_ALLOWED_ROOTS: '',
     KRITISI_CONFIG_PATH: configPath,
     KRITISI_RETRY_DELAY_MS: '0'
   };
@@ -110,7 +157,10 @@ function toolError(result) {
 test('prints its version and help without starting the server', () => {
   const { version } = require('../package.json');
   assert.equal(execFileSync(process.execPath, [SERVER_PATH, '--version'], { encoding: 'utf8' }).trim(), version);
-  assert.match(execFileSync(process.execPath, [SERVER_PATH, '--help'], { encoding: 'utf8' }), /security_audit/);
+  const help = execFileSync(process.execPath, [SERVER_PATH, '--help'], { encoding: 'utf8' });
+  assert.match(help, /audit_contract/);
+  assert.match(help, /audit_project/);
+  assert.match(help, /ETHERSCAN_API_KEY/);
 });
 
 test('exposes a side-effect-free library entrypoint', () => {
@@ -136,13 +186,22 @@ test('keeps MCP Registry metadata consistent with the package', () => {
 test('exposes the kritisi tools and redacts configuration', async () => {
   const configPath = path.join(tempDir(), 'config.json');
   await withClient(baseEnv(configPath), async (client) => {
+    assert.match(client.getInstructions() ?? '', /audit_project/);
     const tools = await client.listTools();
-    assert.deepEqual(tools.tools.map((tool) => tool.name).sort(), ['merge_imports', 'natspec_document', 'security_audit', 'show_config']);
+    assert.deepEqual(tools.tools.map((tool) => tool.name).sort(), [
+      'audit_contract',
+      'audit_project',
+      'merge_imports',
+      'natspec_document',
+      'security_audit',
+      'show_config'
+    ]);
     const result = await client.callTool({ name: 'show_config', arguments: {} });
     const config = toolJson(result);
     assert.equal(config.configPath, configPath);
     assert.equal(config.libraryVersion, require('kritisi/package.json').version);
-    assert.match(config.libraryPath, /node_modules[\\/]kritisi[\\/]package\.json$/);
+    assert.match(config.libraryPath, /kritisi[\\/]package\.json$/);
+    assert.equal(config.etherscan.apiKey, 'unset');
     assert.equal(config.providers.openrouter.apiKey, 'unset');
     assert.equal(config.providers.openrouter.model, 'openai/gpt-5.6-sol');
   });
@@ -258,10 +317,51 @@ test('returns audit findings and writes a PDF only when asked', async () => {
       result = await client.callTool({ name: 'security_audit', arguments: { path: filePath, outputPdf: pdfPath } });
       data = toolJson(result);
       assert.equal(data.pdf, pdfPath);
+      assert.deepEqual(data.reportFile, { format: 'pdf', path: pdfPath });
       assert.equal(fs.readFileSync(pdfPath).subarray(0, 5).toString(), '%PDF-');
 
       result = await client.callTool({ name: 'security_audit', arguments: { path: filePath, outputPdf: pdfPath } });
       assert.match(toolError(result), /already exists/);
+    });
+  } finally {
+    await provider.close();
+  }
+});
+
+test('writes Markdown reports selected by reportPath extension', async () => {
+  const provider = await startMockProvider(() => JSON.stringify(REPORT));
+  const directory = tempDir();
+  const filePath = writeFile(directory, 'Sample.sol', SAMPLE_SOL);
+  const reportPath = path.join(directory, 'report.md');
+  const env = {
+    ...baseEnv(path.join(directory, 'config.json')),
+    OPENROUTER_API_KEY: 'test-only-key',
+    OPENROUTER_MODEL: 'test/model',
+    OPENROUTER_BASE_URL: provider.url
+  };
+  try {
+    await withClient(env, async (client) => {
+      let result = await client.callTool({
+        name: 'security_audit',
+        arguments: { path: filePath, reportPath, includeReport: false }
+      });
+      const data = toolJson(result);
+      assert.deepEqual(data.reportFile, { format: 'markdown', path: reportPath });
+      assert.equal(data.pdf, null);
+      assert.equal(data.report, undefined);
+      const markdown = fs.readFileSync(reportPath, 'utf8');
+      assert.match(markdown, /^# Solidity Security Audit Report/);
+      assert.match(markdown, /## High severity \(1\)/);
+      assert.match(markdown, /Reentrancy/);
+      assert.match(markdown, /```solidity/);
+      assert.doesNotMatch(markdown, /%PDF/);
+
+      result = await client.callTool({
+        name: 'security_audit',
+        arguments: { path: filePath, reportPath: path.join(directory, 'report.txt') }
+      });
+      assert.match(toolError(result), /\.pdf, \.md, or \.markdown/);
+      assert.equal(provider.requests.length, 1);
     });
   } finally {
     await provider.close();
@@ -286,6 +386,211 @@ test('rejects non-.sol paths and missing API keys before calling the provider', 
       result = await client.callTool({ name: 'security_audit', arguments: { path: solPath } });
       assert.match(toolError(result), /No openrouter API key found/);
 
+      assert.equal(provider.requests.length, 0);
+    });
+  } finally {
+    await provider.close();
+  }
+});
+
+test('audits a verified Etherscan contract without exposing API keys', async () => {
+  const address = '0x1111111111111111111111111111111111111111';
+  const source = 'pragma solidity ^0.8.0;\ncontract MockToken { uint256 public value; }';
+  const etherscan = await startMockEtherscan(() => etherscanPayload(source));
+  const provider = await startMockProvider(() => JSON.stringify(REPORT));
+  const env = {
+    ...baseEnv(path.join(tempDir(), 'config.json')),
+    OPENROUTER_API_KEY: 'test-only-key',
+    OPENROUTER_MODEL: 'test/model',
+    OPENROUTER_BASE_URL: provider.url,
+    ETHERSCAN_API_KEY: 'test-etherscan-key',
+    ETHERSCAN_BASE_URL: etherscan.url
+  };
+  try {
+    await withClient(env, async (client) => {
+      const result = await client.callTool({ name: 'audit_contract', arguments: { chainId: 1, address } });
+      const data = toolJson(result);
+      assert.equal(data.target.chainId, 1);
+      assert.equal(data.target.address, address);
+      assert.equal(data.target.contractName, 'MockToken');
+      assert.equal(data.target.files, 1);
+      assert.equal(data.target.proxy, false);
+      assert.deepEqual(data.summary, { high: 1, medium: 0, low: 0 });
+      assert.equal(data.report, undefined);
+      assert.equal(data.pdf, null);
+      assert.equal(etherscan.requests[0].chainid, '1');
+      assert.equal(etherscan.requests[0].address, address);
+      assert.match(provider.requests[0].body, /contract MockToken/);
+      assert.doesNotMatch(result.content[0].text, /test-etherscan-key/);
+    });
+  } finally {
+    await provider.close();
+    await etherscan.close();
+  }
+});
+
+test('decodes multi-file Etherscan standard JSON source', async () => {
+  const address = '0x2222222222222222222222222222222222222222';
+  const standardJson = JSON.stringify({
+    language: 'Solidity',
+    sources: {
+      'contracts/A.sol': { content: 'pragma solidity ^0.8.0;\nimport "./B.sol";\ncontract A is B {}' },
+      'contracts/B.sol': { content: 'pragma solidity ^0.8.0;\ncontract B { uint256 public b; }' }
+    }
+  });
+  const etherscan = await startMockEtherscan(() => etherscanPayload(`{${standardJson}}`));
+  const provider = await startMockProvider(() => JSON.stringify(REPORT));
+  const env = {
+    ...baseEnv(path.join(tempDir(), 'config.json')),
+    OPENROUTER_API_KEY: 'test-only-key',
+    OPENROUTER_MODEL: 'test/model',
+    OPENROUTER_BASE_URL: provider.url,
+    ETHERSCAN_API_KEY: 'test-etherscan-key',
+    ETHERSCAN_BASE_URL: etherscan.url
+  };
+  try {
+    await withClient(env, async (client) => {
+      const result = await client.callTool({ name: 'audit_contract', arguments: { chainId: 1, address } });
+      const data = toolJson(result);
+      assert.equal(data.target.files, 2);
+      assert.match(provider.requests[0].body, /\/\/ File: contracts\/A\.sol/);
+      assert.match(provider.requests[0].body, /\/\/ File: contracts\/B\.sol/);
+    });
+  } finally {
+    await provider.close();
+    await etherscan.close();
+  }
+});
+
+test('resolves Etherscan proxy implementations', async () => {
+  const proxyAddress = '0x3333333333333333333333333333333333333333';
+  const implementationAddress = '0x4444444444444444444444444444444444444444';
+  const implementationSource = 'pragma solidity ^0.8.0;\ncontract Implementation { uint256 public implementationValue; }';
+  const etherscan = await startMockEtherscan((params) =>
+    params.address === proxyAddress
+      ? etherscanPayload('pragma solidity ^0.8.0;\ncontract Proxy {}', {
+          Proxy: '1',
+          Implementation: implementationAddress,
+          ContractName: 'Proxy'
+        })
+      : etherscanPayload(implementationSource, { ContractName: 'Implementation' })
+  );
+  const provider = await startMockProvider(() => JSON.stringify(REPORT));
+  const env = {
+    ...baseEnv(path.join(tempDir(), 'config.json')),
+    OPENROUTER_API_KEY: 'test-only-key',
+    OPENROUTER_MODEL: 'test/model',
+    OPENROUTER_BASE_URL: provider.url,
+    ETHERSCAN_API_KEY: 'test-etherscan-key',
+    ETHERSCAN_BASE_URL: etherscan.url
+  };
+  try {
+    await withClient(env, async (client) => {
+      const result = await client.callTool({ name: 'audit_contract', arguments: { chainId: 1, address: proxyAddress } });
+      const data = toolJson(result);
+      assert.equal(data.target.proxy, true);
+      assert.equal(data.target.implementation, implementationAddress);
+      assert.equal(data.target.contractName, 'Implementation');
+      assert.equal(etherscan.requests.length, 2);
+      assert.match(provider.requests[0].body, /contract Implementation/);
+    });
+  } finally {
+    await provider.close();
+    await etherscan.close();
+  }
+});
+
+test('rejects unverified contracts and missing Etherscan keys without calling the provider', async () => {
+  const address = '0x5555555555555555555555555555555555555555';
+  const etherscan = await startMockEtherscan(() => etherscanPayload('', { ABI: 'Contract source code not verified', ContractName: '' }));
+  const provider = await startMockProvider(() => JSON.stringify(REPORT));
+  const configPath = path.join(tempDir(), 'config.json');
+  const env = {
+    ...baseEnv(configPath),
+    OPENROUTER_API_KEY: 'test-only-key',
+    OPENROUTER_MODEL: 'test/model',
+    OPENROUTER_BASE_URL: provider.url,
+    ETHERSCAN_API_KEY: 'test-etherscan-key',
+    ETHERSCAN_BASE_URL: etherscan.url
+  };
+  try {
+    await withClient(env, async (client) => {
+      const result = await client.callTool({ name: 'audit_contract', arguments: { chainId: 1, address } });
+      assert.match(toolError(result), /not verified/);
+      assert.equal(provider.requests.length, 0);
+    });
+
+    const missingKeyEnv = {
+      ...env,
+      ETHERSCAN_API_KEY: ''
+    };
+    await withClient(missingKeyEnv, async (client) => {
+      const result = await client.callTool({ name: 'audit_contract', arguments: { chainId: 1, address } });
+      assert.match(toolError(result), /ETHERSCAN_API_KEY/);
+    });
+    assert.equal(etherscan.requests.length, 1);
+  } finally {
+    await provider.close();
+    await etherscan.close();
+  }
+});
+
+test('scans a project folder, ignores dependencies, and writes an optional PDF', async () => {
+  const directory = tempDir();
+  writeFile(
+    directory,
+    'contracts/A.sol',
+    'pragma solidity ^0.8.0;\nimport "./B.sol";\ncontract ProjectToken is ProjectBase { uint256 public x; }'
+  );
+  writeFile(directory, 'contracts/B.sol', 'pragma solidity ^0.8.0;\ncontract ProjectBase { uint256 public y; }');
+  writeFile(directory, 'node_modules/Ignored.sol', 'pragma solidity ^0.8.0;\ncontract Ignored { uint256 public z; }');
+  const provider = await startMockProvider(() => JSON.stringify(REPORT));
+  const env = {
+    ...baseEnv(path.join(directory, 'config.json')),
+    OPENROUTER_API_KEY: 'test-only-key',
+    OPENROUTER_MODEL: 'test/model',
+    OPENROUTER_BASE_URL: provider.url
+  };
+  try {
+    await withClient(env, async (client) => {
+      let result = await client.callTool({ name: 'audit_project', arguments: { path: directory } });
+      const data = toolJson(result);
+      assert.equal(data.project.files, 2);
+      assert.equal(data.project.contractCount, 2);
+      assert.ok(data.project.contracts.includes('ProjectToken'));
+      assert.ok(data.project.contracts.includes('ProjectBase'));
+      assert.ok(!data.project.contracts.includes('Ignored'));
+      assert.ok(['flattened', 'bundle'].includes(data.project.auditMode));
+      assert.match(provider.requests[0].body, /ProjectToken/);
+      assert.equal(data.report, undefined);
+      assert.equal(data.pdf, null);
+
+      const pdfPath = path.join(directory, 'project-report.pdf');
+      result = await client.callTool({ name: 'audit_project', arguments: { path: directory, outputPdf: pdfPath } });
+      const withPdf = toolJson(result);
+      assert.equal(withPdf.pdf, pdfPath);
+      assert.equal(fs.readFileSync(pdfPath).subarray(0, 5).toString(), '%PDF-');
+    });
+  } finally {
+    await provider.close();
+  }
+});
+
+test('enforces configured project roots without calling the provider', async () => {
+  const directory = tempDir();
+  writeFile(directory, 'contracts/A.sol', 'pragma solidity ^0.8.0;\ncontract RootTest {}');
+  const provider = await startMockProvider(() => JSON.stringify(REPORT));
+  const env = {
+    ...baseEnv(path.join(directory, 'config.json')),
+    OPENROUTER_API_KEY: 'test-only-key',
+    OPENROUTER_MODEL: 'test/model',
+    OPENROUTER_BASE_URL: provider.url,
+    KRITISI_ALLOWED_ROOTS: path.join(os.tmpdir(), 'another-root')
+  };
+  try {
+    await withClient(env, async (client) => {
+      const result = await client.callTool({ name: 'audit_project', arguments: { path: directory } });
+      assert.match(toolError(result), /outside KRITISI_ALLOWED_ROOTS/);
       assert.equal(provider.requests.length, 0);
     });
   } finally {

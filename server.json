@@ -3,7 +3,7 @@
   "name": "io.github.zororaka00/mcp-kritisi",
   "title": "Kritisi Solidity Audit",
   "description": "MCP server for Solidity security audits, NatSpec documentation, and import merging.",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "websiteUrl": "https://github.com/zororaka00/mcp-kritisi#readme",
   "repository": {
     "id": "1467688639",
@@ -14,7 +14,7 @@
     {
       "registryType": "npm",
       "identifier": "mcp-kritisi",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "transport": {
         "type": "stdio"
       },

@@ -12,8 +12,8 @@ function printHelp(): void {
       '  mcp-kritisi            Start the MCP server on stdio (configure this command in your MCP client)\n' +
       '  mcp-kritisi --version  Print the version\n' +
       '  mcp-kritisi --help     Show this help\n\n' +
-      'Tools: security_audit, natspec_document, merge_imports, show_config\n' +
-      'API keys are read from provider environment variables or the kritisi user config.\n'
+      'Tools: security_audit, audit_project, audit_contract, natspec_document, merge_imports, show_config\n' +
+      'audit_contract requires ETHERSCAN_API_KEY in the environment. Provider keys are read from environment variables or the kritisi user config.\n'
   );
 }
 
@@ -28,7 +28,13 @@ if (process.argv.includes('--version') || process.argv.includes('-V')) {
 }
 
 async function main(): Promise<void> {
-  const server = new McpServer({ name: 'mcp-kritisi', version });
+  const server = new McpServer(
+    { name: 'mcp-kritisi', version },
+    {
+      instructions:
+        'Use security_audit for one local .sol file, audit_project for a folder of Solidity files, and audit_contract for a deployed verified contract given a chainId and address. Audits are AI-assisted source reviews, not on-chain proof; present findings as signals and verify independently. Provider keys and ETHERSCAN_API_KEY are read from the environment, never from tool arguments.'
+    }
+  );
   registerKritisiTools(server);
   const transport = new StdioServerTransport();
   await server.connect(transport);

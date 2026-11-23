@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented here.
 
+## [1.1.0] - 2026-11-23
+
+### Added
+
+- `audit_contract` tool for verified Etherscan V2 contracts using `chainId` and `address`, with proxy implementation resolution.
+- `audit_project` tool for recursive Solidity project folders, entrypoint detection, import flattening, and bundle fallback.
+- `reportPath` option for all audit tools: `.pdf` writes the designed PDF report, `.md`/`.markdown` writes a Markdown report. `outputPdf` remains as a legacy PDF alias. Both renderers now come from `kritisi` 2.5.0.
+
+### Changed
+
+- Markdown report rendering moved into `kritisi`; `mcp-kritisi` now depends on `kritisi ^2.5.0` and no longer carries a local report generator.
+- `reportFile` metadata in audit responses and concise default responses (`includeReport: false` for contract/project audits).
+- MCP server instructions and updated `--help` covering all six tools and Etherscan configuration.
+- `show_config` now reports whether `ETHERSCAN_API_KEY` is set and the effective Etherscan base URL.
+- Project inventory output is capped/truncated to keep AI context compact.
+- Project safety limits and optional `KRITISI_ALLOWED_ROOTS` path allowlist.
+- Unit and MCP protocol tests with mock Etherscan responses for plain, standard-JSON, proxy, and unverified contracts.
+
+### Security
+
+- Etherscan API keys are read only from the environment and never accepted as tool arguments; Etherscan errors are redacted.
+
 ## [1.0.1] - 2026-11-22
 
 ### Added
