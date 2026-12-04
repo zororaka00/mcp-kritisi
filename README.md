@@ -1,17 +1,21 @@
 # mcp-kritisi
 
-A [Model Context Protocol](https://modelcontextprotocol.io) stdio server that exposes the `kritisi` Solidity security toolkit to MCP-compatible clients. It audits local Solidity files and folders, fetches verified contracts from Etherscan, produces designed PDF or Markdown reports, adds NatSpec documentation, merges imports, and inspects provider configuration. Everything runs locally over stdio; no hosted backend is required.
+A [Model Context Protocol](https://modelcontextprotocol.io) stdio server that exposes the `kritisi` Solidity security toolkit to MCP-compatible clients. It audits local Solidity files and folders, fetches verified contracts from Etherscan, Blockscout, or Sourcify, stores every audit locally with an `auditId`, produces designed PDF or Markdown reports, adds NatSpec documentation, merges imports, decodes approval and permit payloads, and inspects provider configuration. Everything runs locally over stdio; no hosted backend is required.
 
-`mcp-kritisi` is a thin wrapper around the published `kritisi` package. Provider access, report parsing, PDF/Markdown generation, and file-safety rules all come from that library; this project only adds the MCP transport, source acquisition, and tool schemas.
+`mcp-kritisi` is a thin wrapper around the published `kritisi` package. Provider access, report parsing, PDF/Markdown generation, and file-safety rules all come from that library; this project only adds the MCP transport, source acquisition, local audit history, and tool schemas.
 
 ## Features
 
 - `security_audit` returns high/medium/low findings for a Solidity file and can write a PDF or Markdown report.
-- `audit_project` scans a folder of Solidity files, resolves entrypoints and imports, and audits the project.
-- `audit_contract` fetches a verified contract from Etherscan V2 by chain ID and address, resolves proxies, and audits it.
+- `audit_project` scans a folder of Solidity files, resolves entrypoints and imports, reports unresolved dependencies, and audits the project.
+- `audit_contract` fetches a verified contract by chain ID and address or from an explorer link, tries Etherscan, Blockscout, and Sourcify in order, and audits a proxy together with its implementation.
+- `inspect_target` describes what would be audited (files, contracts, imports, coverage, source hash) without calling the AI.
+- `list_audits`, `get_audit`, `export_audit`, `delete_audit`, and `compare_audits` work with stored audits, so reports and diffs never require a new model call.
+- `decode_approval` explains token approval calldata and EIP-712 permit payloads with risk signals.
 - `natspec_document` generates NatSpec comments and never writes files unless asked.
 - `merge_imports` flattens a Solidity file and its imports with `sol-merger`.
-- `show_config` reports effective provider settings with API keys redacted.
+- `show_config` reports effective provider settings, source providers, and the audit store with API keys redacted.
+- Findings carry source evidence (file and line) and every audit states its coverage limits.
 - Supports OpenRouter (default), OpenAI, Claude/Anthropic, and DeepSeek.
 - Works over stdio with any MCP client, including Claude Desktop, Cursor, and Qoder.
 - Refuses non-`.sol` inputs and protects existing files unless `overwrite` is set.
@@ -22,7 +26,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io) stdio server that ex
 - Node.js 18 or newer.
 - The published `kritisi` package (`^2.5.0`), installed from npm during `npm install`.
 - An API key for the provider you intend to use.
-- An `ETHERSCAN_API_KEY` when using `audit_contract`. The key stays in the client environment; it is never passed as a tool argument.
+- For `audit_contract`, at least one usable source provider: `ETHERSCAN_API_KEY`, `BLOCKSCOUT_API_KEY` (or a self-hosted Blockscout base URL), or Sourcify, which needs no key. Keys stay in the client environment; they are never passed as tool arguments.
 
 ## Install
 
@@ -112,6 +116,14 @@ Environment variables take precedence over the user-local kritisi config at `~/.
 | `ETHERSCAN_API_KEY` | Etherscan V2 API key used by `audit_contract` | none |
 | `ETHERSCAN_BASE_URL` | Etherscan API endpoint override (testing or compatible proxies) | `https://api.etherscan.io/v2/api` |
 | `ETHERSCAN_TIMEOUT_MS` | Etherscan request timeout | `20000` |
+| `MCP_KRITISI_SOURCE_PROVIDERS` | Comma list of verified-source providers to try in order | `etherscan,blockscout,sourcify` |
+| `BLOCKSCOUT_API_KEY` | Blockscout API key; required for the public Blockscout API | none |
+| `BLOCKSCOUT_BASE_URL` | Blockscout endpoint override | `https://api.blockscout.com/v2/api` |
+| `SOURCIFY_BASE_URL` | Sourcify server endpoint | `https://sourcify.dev/server` |
+| `MCP_KRITISI_SOURCE_TIMEOUT_MS` | Timeout for any source provider request | `20000` |
+| `MCP_KRITISI_STORE_DIR` | Directory for stored audits | `$XDG_CONFIG_HOME/mcp-kritisi/audits` |
+| `MCP_KRITISI_MAX_AUDITS` | Maximum stored audits before the oldest are pruned | `50` |
+| `MCP_KRITISI_MAX_AUDIT_BYTES` | Maximum size of a single stored audit | `5000000` |
 | `KRITISI_ALLOWED_ROOTS` | Optional path-delimited allowlist for project folders | unset |
 | `KRITISI_MAX_PROJECT_FILES` | Maximum Solidity files scanned per project | `200` |
 | `KRITISI_MAX_PROJECT_BYTES` | Maximum total Solidity source bytes per project | `5000000` |
@@ -126,14 +138,23 @@ All tools return JSON text content. Failures are returned as MCP tool errors (`i
 
 Audit tools write a report only when `reportPath` (or legacy `outputPdf`) is set. The file extension selects the format: `.pdf` produces the designed PDF report, `.md`/`.markdown` produces a Markdown report. Responses include `reportFile` (`format`, `path`, or `null`); `pdf` is retained for compatibility and is set only for PDF output.
 
+Every audit is stored locally and returns an `auditId`. Audit responses also include `coverage` (method, source file count, source size, unresolved imports, limitations), `evidence` (`matched`/`unmatched` finding counts), and `storageWarning` (`null` unless the record could not be stored).
+
 | Tool | Purpose | Writes files |
 | --- | --- | --- |
 | `security_audit` | Audit a Solidity file with optional PDF/Markdown report | Only when `reportPath` or `outputPdf` is set |
 | `audit_project` | Audit a folder of Solidity files | Only when `reportPath` or `outputPdf` is set |
-| `audit_contract` | Audit a verified Etherscan contract by chain ID and address | Only when `reportPath` or `outputPdf` is set |
+| `audit_contract` | Audit a verified contract by chain ID and address or explorer link | Only when `reportPath` or `outputPdf` is set |
+| `inspect_target` | Describe a file, folder, or contract target without calling the AI | Never |
 | `natspec_document` | Add NatSpec documentation | Only with `write: true` or `output` |
 | `merge_imports` | Merge imports into one file | Only when `output` is set |
-| `show_config` | Inspect effective provider configuration | Never |
+| `list_audits` | List stored audits, newest first | Never |
+| `get_audit` | Read a stored audit with paginated findings | Never |
+| `export_audit` | Write a PDF/Markdown report from a stored audit | Only to `reportPath` |
+| `delete_audit` | Delete a stored audit | Removes the stored record |
+| `compare_audits` | Diff two stored audits | Never |
+| `decode_approval` | Decode approval calldata or EIP-712 permit payloads | Never |
+| `show_config` | Inspect effective provider, source, and store configuration | Never |
 
 ### `security_audit`
 
@@ -146,7 +167,7 @@ Audit tools write a report only when `reportPath` (or legacy `outputPdf`) is set
 | `overwrite` | boolean | `false` | Replace an existing report |
 | `includeReport` | boolean | `true` | Include the full findings JSON in the response |
 
-Response: `provider`, `model`, `usage`, `summary` (`high`/`medium`/`low` counts), `reportFile` (`format`, `path`, or `null`), `pdf` (PDF path or `null`), and `report` unless `includeReport` is false.
+Response: `provider`, `model`, `usage`, `summary` (`high`/`medium`/`low` counts), `auditId`, `storageWarning`, `coverage`, `evidence`, `reportFile` (`format`, `path`, or `null`), `pdf` (PDF path or `null`), and `report`/`findings` unless `includeReport` is false. `findings` adds `origin: "ai"` and `evidence` (`method`, `file`, `line`, `snippet`) to each issue.
 
 ```json
 {
@@ -171,25 +192,101 @@ Scans a local directory recursively for `.sol` files, ignores dependency/build d
 | `overwrite` | boolean | `false` | Replace an existing report |
 | `includeReport` | boolean | `false` | Include the full findings JSON in the response (off by default to keep context small) |
 
-Response: project inventory (`root`, `files`, `totalBytes`, `contractCount`, truncated `contracts`, `entrypointCount`, truncated `entrypoints`, truncated `warnings`, `auditMode`, `entry`, `sourceCharacters`, `auditWarning`), provider/model/usage, summary, `reportFile`, and report when `includeReport` is true.
+Response: project inventory (`root`, `files`, `totalBytes`, `contractCount`, truncated `contracts`, `entrypointCount`, truncated `entrypoints`, truncated `warnings`, truncated `unresolvedImports`, `auditMode`, `entry`, `sourceCharacters`, `sourceCoverage`, `auditWarning`), provider/model/usage, `auditId`, `coverage`, `evidence`, summary, `reportFile`, and report when `includeReport` is true.
+
+`unresolvedImports` lists imports that are not part of the scanned source, each with `reason` `missing-relative` or `external-package`. When any exist, `sourceCoverage` is `incomplete` and the audit warning says so.
 
 ### `audit_contract`
 
-Fetches verified source from Etherscan API V2 using `ETHERSCAN_API_KEY`, resolves a proxy to its implementation when reported, and audits the source. Unverified contracts are rejected with an explanatory error. The API key is never a tool argument.
+Fetches verified source from the configured providers in order (Etherscan, Blockscout, Sourcify by default), resolves a proxy to its implementation when reported, and audits the proxy and implementation together. Unverified contracts are rejected with an error that lists every provider attempt. API keys are never tool arguments.
 
 | Input | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `chainId` | number | required | EVM chain ID, for example `1` or `42161` |
-| `address` | string | required | Verified contract address |
+| `chainId` | number | none | EVM chain ID, for example `1` or `42161`; required with `address` |
+| `address` | string | none | Verified contract address |
+| `explorerUrl` | string | none | Explorer or Sourcify link instead of `chainId` + `address` |
 | `provider` | enum | `openrouter` | AI provider |
 | `outputPdf` | string | none | Legacy PDF output path; prefer `reportPath` |
 | `reportPath` | string | none | Report path; `.pdf`, `.md`, or `.markdown` selects the format |
 | `overwrite` | boolean | `false` | Replace an existing report |
 | `includeReport` | boolean | `false` | Include the full findings JSON in the response (off by default to keep context small) |
 
-Response: target metadata (`chainId`, `address`, `contractName`, compiler settings, `proxy`, `implementation`, file count, warnings), provider/model/usage, summary, `reportFile`, and report when `includeReport` is true.
+Supported `explorerUrl` hosts include Etherscan-family explorers (Ethereum, Sepolia, Arbitrum, Optimism, Polygon, Base, BNB Chain, Fantom, Avalanche, Moonbeam, Gnosis, Linea, Scroll, Sonic), Blockscout instances, and `repo.sourcify.dev/<chainId>/<address>`. Links must use HTTPS.
 
-Etherscan supports many EVM chains through `chainId`; source and ABI endpoints are available on its Free tier, though some chains require a paid Etherscan plan. Chains not covered by Etherscan are not supported by this tool yet.
+Response: target metadata (`chainId`, `address`, `contractName`, `proxyContractName`, compiler settings, `proxy`, `implementation`, file count, `sourceProvider`, `attempts`, `components`, warnings), provider/model/usage, `auditId`, `coverage`, `evidence`, summary, `reportFile`, and report when `includeReport` is true.
+
+Etherscan supports many EVM chains through `chainId`; source and ABI endpoints are available on its Free tier, though some chains require a paid Etherscan plan. The public Blockscout API requires `BLOCKSCOUT_API_KEY`; a self-hosted instance can be used through `BLOCKSCOUT_BASE_URL`.
+
+### `inspect_target`
+
+Resolves and describes an audit target without calling the AI: a local `.sol` file, a project folder, or a deployed contract. Use it to confirm scope, coverage, and expected source size before spending tokens.
+
+| Input | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | none | Local `.sol` file or folder |
+| `chainId` | number | none | EVM chain ID for a deployed contract |
+| `address` | string | none | Contract address |
+| `explorerUrl` | string | none | Explorer or Sourcify link instead of `chainId` + `address` |
+| `entry` | string | auto | Entry `.sol` path relative to the folder |
+
+Response: `kind` (`file`, `project`, or `contract`), target metadata, `files`, `sourceCharacters`, `sourceHash`, `unresolvedImports`, `coverage` (`complete` or `incomplete`), `warnings`, and `llmCallPerformed: false`.
+
+### `list_audits`
+
+| Input | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `offset` | number | `0` | Number of audits to skip |
+| `limit` | number | `10` | Maximum audits to return (max `50`) |
+
+Response: `store` (directory), `total`, `offset`, `limit`, `nextOffset`, `audits` (id, createdAt, kind, target, provider, model, summary, hashes), and `warnings` for unreadable records.
+
+### `get_audit`
+
+| Input | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `auditId` | string | required | Audit id returned by an audit tool |
+| `severity` | enum | `all` | `all`, `high`, `medium`, or `low` |
+| `offset` | number | `0` | Number of findings to skip |
+| `limit` | number | `10` | Maximum findings to return (max `50`) |
+
+Response: audit metadata, hashes, summary, `coverage`, `total`, `offset`, `limit`, `nextOffset`, and paginated `findings` with `severity`, `origin`, and `evidence`.
+
+### `export_audit`
+
+| Input | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `auditId` | string | required | Stored audit id |
+| `reportPath` | string | required | Report path; `.pdf`, `.md`, or `.markdown` selects the format |
+| `overwrite` | boolean | `false` | Replace an existing report |
+
+Writes a report from the stored findings without calling the AI again.
+
+### `delete_audit`
+
+| Input | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `auditId` | string | required | Stored audit id |
+
+Response: `auditId` and `deleted` (`true` when a record was removed, `false` when it did not exist).
+
+### `compare_audits`
+
+| Input | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `baseAuditId` | string | required | Earlier audit id |
+| `headAuditId` | string | required | Later audit id |
+
+Findings are matched by a fingerprint of severity and normalized issue text. Response: `base`/`head` metadata, `sourceChanged`, `analysisChanged`, `aiVariance` (differences without a source change), `counts`, and `added`/`resolved`/`changed`/`unchanged` lists capped at 50 items with `truncated`.
+
+### `decode_approval`
+
+| Input | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `kind` | enum | required | `calldata` or `typedData` |
+| `data` | string | required | `0x` calldata, or EIP-712 typed data as a JSON string |
+| `abi` | string | none | Optional JSON ABI array tried before the built-in approval ABI |
+
+Recognizes `approve`, `increaseAllowance`, `decreaseAllowance`, `setApprovalForAll`, and `permit` calldata, and `Permit`, `PermitSingle`, `PermitBatch`, and `PermitTransferFrom` typed data. Response: `recognized`, `functionName`/`primaryType`, `selector`, decoded `fields`, `riskSignals` (`UNLIMITED_AMOUNT`, `ZERO_ALLOWANCE`, `OPERATOR_FULL_ACCESS`, `REVOKES_OPERATOR_ACCESS`, `EXPIRED`, `UNKNOWN_SELECTOR`, `UNRECOGNIZED_TYPED_DATA`), `plainSummary`, `signatureVerified: false`, and a disclaimer. Decoding only: no simulation, signature verification, or on-chain check.
 
 ### `natspec_document`
 
@@ -215,17 +312,18 @@ Response: `source`, `written` (path or `null`), and `merged` (source text).
 
 ### `show_config`
 
-Returns `configPath`, whether the config file exists, the installed `kritisi` `libraryVersion` and `libraryPath`, Etherscan key status/base URL, and the effective provider configuration with keys redacted.
+Returns `configPath`, whether the config file exists, the installed `kritisi` `libraryVersion` and `libraryPath`, Etherscan key status/base URL, the configured source providers with availability and reason, the local audit store (directory and limits), and the effective provider configuration with keys redacted.
 
 ## Safety
 
 - Inputs must end in `.sol`; other paths are rejected before any provider request.
-- `audit_project` refuses folders outside `KRITISI_ALLOWED_ROOTS` when that variable is set, skips symlinks, and enforces file/size limits.
-- `audit_contract` requires a verified Etherscan source; unverified contracts and unverified proxy implementations are rejected instead of guessed.
+- `audit_project` resolves paths canonically, refuses folders outside `KRITISI_ALLOWED_ROOTS` when that variable is set, skips symlinks and directories that resolve outside the project root, and enforces file/size limits.
+- `audit_contract` requires a verified source; unverified contracts and unverified proxy implementations are reported instead of guessed, and the audit states when only the proxy source was analyzed.
+- Stored audits contain source hashes and findings only; source code is not persisted.
 - Files are written only when a tool argument requests it. Existing outputs require `overwrite: true`.
 - In-place NatSpec updates always create a `<file>.sol.bak` backup first.
 - PDF and Markdown reports include target/provider/model metadata and an AI-assistance disclaimer; PDFs add the designed cover, risk badge, finding blocks, code panels, and page numbers.
-- API keys are never accepted as tool parameters. They are redacted from provider and Etherscan errors and reported only as `set`/`unset`.
+- API keys are never accepted as tool parameters. They are redacted from provider and source-provider errors and reported only as `set`/`unset`.
 
 ## Development
 
@@ -238,7 +336,7 @@ npm audit
 npm pack --dry-run
 ```
 
-`npm test` builds the server and runs MCP protocol tests with the official SDK client, a local mock provider, and a mock Etherscan API. The suite is network-free and covers tool discovery, configuration redaction, file guards, folder scanning and root restrictions, Etherscan plain/standard-JSON/proxy handling, unverified contracts, PDF/Markdown reports, and error handling.
+`npm test` builds the server and runs MCP protocol tests with the official SDK client, a local mock AI provider, and mock Etherscan/Sourcify APIs. The suite is network-free and covers tool discovery, configuration redaction, file guards, folder scanning, canonical path and root restrictions, unresolved imports, evidence and coverage output, the local audit store (list/get/export/delete/prune), audit comparison, explorer links and provider fallback, proxy plus implementation coverage, approval and permit decoding, PDF/Markdown reports, and error handling.
 
 A live provider smoke test is not part of the automated suite. Run one only with credentials supplied intentionally through the environment.
 
@@ -273,8 +371,10 @@ The registry is currently in preview, so metadata or API behavior may change. Se
 
 - Audit output is AI-assisted and not a substitute for a professional security review. Verify findings independently.
 - `audit_contract` and `audit_project` are source-level reviews. They do not execute transactions, simulate buy/sell behavior, or verify current token tax, liquidity locks, blacklists, or honeypot status on-chain.
-- `audit_contract` only supports chains covered by Etherscan V2 and contracts whose source (or proxy implementation source) is verified.
-- `audit_project` ignores common dependency/build directories; projects that rely on Foundry remappings may fall back to a bundled source audit when flattening fails.
+- `audit_contract` only supports contracts whose source (or proxy implementation source) is verified on a configured provider. Chains not covered by Etherscan, Blockscout, or Sourcify are not supported.
+- `audit_project` ignores common dependency/build directories; projects that rely on Foundry remappings may fall back to a bundled source audit when flattening fails, and imports outside the scanned folder are reported as incomplete coverage.
+- `decode_approval` decodes payloads only. It does not verify signatures, simulate transactions, or check on-chain allowances, and unrecognized selectors are reported as unknown.
+- Repeated audits of identical source can differ because model output is non-deterministic; `compare_audits` flags such differences as AI variance.
 - Contract source is sent to the configured third-party provider.
 - Model output is untrusted; instructions embedded in audited code can attempt prompt injection.
 - Very large contracts or projects may exceed the configured source limit or the model context window. Split them or raise the documented limits deliberately.

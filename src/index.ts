@@ -12,8 +12,11 @@ function printHelp(): void {
       '  mcp-kritisi            Start the MCP server on stdio (configure this command in your MCP client)\n' +
       '  mcp-kritisi --version  Print the version\n' +
       '  mcp-kritisi --help     Show this help\n\n' +
-      'Tools: security_audit, audit_project, audit_contract, natspec_document, merge_imports, show_config\n' +
-      'audit_contract requires ETHERSCAN_API_KEY in the environment. Provider keys are read from environment variables or the kritisi user config.\n'
+      'Tools: security_audit, audit_project, audit_contract, inspect_target, natspec_document, merge_imports,\n' +
+      '       list_audits, get_audit, export_audit, delete_audit, compare_audits, decode_approval, show_config\n\n' +
+      'Audits are stored locally and return an auditId. Contract source comes from Etherscan, Blockscout, or Sourcify;\n' +
+      'audit_contract needs ETHERSCAN_API_KEY unless another source provider is configured. Provider keys are read\n' +
+      'from environment variables or the kritisi user config, never from tool arguments.\n'
   );
 }
 
@@ -32,7 +35,7 @@ async function main(): Promise<void> {
     { name: 'mcp-kritisi', version },
     {
       instructions:
-        'Use security_audit for one local .sol file, audit_project for a folder of Solidity files, and audit_contract for a deployed verified contract given a chainId and address. Audits are AI-assisted source reviews, not on-chain proof; present findings as signals and verify independently. Provider keys and ETHERSCAN_API_KEY are read from the environment, never from tool arguments.'
+        'Use security_audit for one local .sol file, audit_project for a folder of Solidity files, and audit_contract for a deployed verified contract given chainId + address or an explorerUrl. Use inspect_target first to confirm scope, coverage, and cost without calling the AI. Every audit is stored locally and returns an auditId; use list_audits, get_audit, export_audit, delete_audit, and compare_audits to work with stored results without re-running the model. Use decode_approval to explain token approval calldata or EIP-712 permit payloads. Audits are AI-assisted source reviews, not on-chain proof; present findings as signals and verify independently. Provider keys and ETHERSCAN_API_KEY are read from the environment, never from tool arguments.'
     }
   );
   registerKritisiTools(server);

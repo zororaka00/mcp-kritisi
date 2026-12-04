@@ -1,8 +1,8 @@
 {
   "name": "mcp-kritisi",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "mcpName": "io.github.zororaka00/mcp-kritisi",
-  "description": "MCP server exposing kritisi Solidity security audit, NatSpec, and import merge tools.",
+  "description": "MCP server exposing kritisi Solidity security audits, stored audit history, reports, and approval decoding.",
   "main": "dist/library.js",
   "types": "dist/library.d.ts",
   "exports": {
@@ -32,7 +32,7 @@
     "url": "https://github.com/zororaka00/mcp-kritisi/issues"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
     "lint": "eslint src",
     "format": "prettier --write \"src/**/*.ts\" \"tests/**/*.js\"",
     "format:check": "prettier --check \"src/**/*.ts\" \"tests/**/*.js\"",
@@ -59,6 +59,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "kritisi": "^2.5.0",
+    "viem": "^2.58.10",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -69,5 +70,8 @@
     "prettier": "^3.10.1",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.73.0"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2"
   }
 }

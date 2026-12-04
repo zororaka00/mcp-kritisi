@@ -2,6 +2,36 @@
 
 All notable changes to this project are documented here.
 
+## [1.2.0] - 2026-12-04
+
+### Added
+
+- Local audit history: every audit is stored and returns an `auditId`. New tools `list_audits`, `get_audit` (paginated findings with severity filter), `export_audit` (PDF/Markdown without a new model call), `delete_audit`, and `compare_audits` (fingerprint diff with `sourceChanged`, `analysisChanged`, and `aiVariance`).
+- `inspect_target` describes a file, project folder, or deployed contract (files, contracts, imports, unresolved dependencies, source hash, coverage) without calling the AI.
+- `decode_approval` decodes approval calldata (`approve`, `increaseAllowance`, `decreaseAllowance`, `setApprovalForAll`, `permit`) and EIP-712 typed data (`Permit`, `PermitSingle`, `PermitBatch`, `PermitTransferFrom`) with plain-language fields and risk signals, using `viem`.
+- Finding evidence: each finding carries `origin: "ai"` and `evidence` (`method`, `file`, `line`, `snippet`), and audit responses report `evidence.matched`/`unmatched`.
+- Explicit coverage: audit responses include `coverage` with the method, source file count, source size, unresolved imports, and limitations.
+- Alternative verified-source providers: Blockscout and Sourcify, tried in the order given by `MCP_KRITISI_SOURCE_PROVIDERS`, with per-provider attempt reporting.
+- `explorerUrl` input for `audit_contract` and `inspect_target` (Etherscan-family explorers, Blockscout instances, and `repo.sourcify.dev` links).
+- Dependency-completeness diagnostics: unresolved project and file imports are reported with `missing-relative` or `external-package`, and coverage is marked incomplete.
+- New environment variables: `MCP_KRITISI_SOURCE_PROVIDERS`, `BLOCKSCOUT_API_KEY`, `BLOCKSCOUT_BASE_URL`, `SOURCIFY_BASE_URL`, `MCP_KRITISI_SOURCE_TIMEOUT_MS`, `MCP_KRITISI_STORE_DIR`, `MCP_KRITISI_MAX_AUDITS`, `MCP_KRITISI_MAX_AUDIT_BYTES`.
+
+### Changed
+
+- Proxy audits now include both the proxy and implementation source in a single audit, with `components` describing each part; an unverified implementation is reported as incomplete coverage instead of silently dropping it.
+- `audit_project` resolves paths canonically, skips entries that resolve outside the project root, and validates `KRITISI_ALLOWED_ROOTS` entries.
+- `show_config` reports source provider availability and the local audit store, and tools declare `readOnlyHint` annotations.
+- Server instructions and `--help` describe all thirteen tools.
+
+### Security
+
+- Stored audits keep source hashes and findings only; source code is never written to the store.
+- The audit store is created with owner-only permissions and pruned to `MCP_KRITISI_MAX_AUDITS`.
+
+### Tests
+
+- MCP protocol tests for the audit store, evidence and coverage output, audit comparison, `inspect_target`, explorer links, provider fallback, unresolved imports, canonical path guards, and approval/permit decoding.
+
 ## [1.1.0] - 2026-11-23
 
 ### Added
